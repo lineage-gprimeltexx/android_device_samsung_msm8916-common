@@ -16,7 +16,7 @@
 COMMON_PATH := device/samsung/msm8916-common
 
 # Inherit from common
--include device/samsung/qcom-common/BoardConfigCommon.mk
+include device/samsung/qcom-common/BoardConfigCommon.mk
 
 
 # Architecture/platform
@@ -30,9 +30,6 @@ TARGET_CPU_ABI2 := armeabi
 TARGET_CPU_VARIANT := generic
 TARGET_CPU_VARIANT_RUNTIME := cortex-a53
 
-# Allow overriding commands during build
-BUILD_BROKEN_DUP_RULES := true
-
 # Allow installation of ELF prebuilds in product_copy_files
 BUILD_BROKEN_ELF_PREBUILT_PRODUCT_COPY_FILES := true
 
@@ -40,7 +37,6 @@ BUILD_BROKEN_ELF_PREBUILT_PRODUCT_COPY_FILES := true
 BOARD_ANT_WIRELESS_DEVICE := "vfs-prerelease"
 
 # APEX
-DEXPREOPT_GENERATE_APEX_IMAGE := true
 TARGET_FLATTEN_APEX := true
 
 # Low Memory Devices
@@ -48,7 +44,7 @@ MALLOC_SVELTE := true
 
 # Audio
 AUDIO_CONFIG_PATH := hardware/qcom-caf/msm8916/audio/configs
-AUDIO_FEATURE_SAMSUNG_DUAL_SIM := true
+AUDIO_FEATURE_SAMSUNG_DUAL_SIM := false
 AUDIO_FEATURE_ENABLED_MULTI_VOICE_SESSIONS := true
 AUDIO_FEATURE_ENABLED_COMPRESS_VOIP := false
 AUDIO_FEATURE_ENABLED_INCALL_MUSIC := true
@@ -68,9 +64,7 @@ QCOM_BT_USE_BTNV := true
 BLUETOOTH_HCI_USE_MCT := true
 
 # Bootanimation
-TARGET_BOOTANIMATION_PRELOAD := true
-TARGET_BOOTANIMATION_TEXTURE_CACHE := true
-#TARGET_BOOTANIMATION_HALF_RES := true
+TARGET_BOOTANIMATION_HALF_RES := true
 
 # Bootloader
 BOARD_PROVIDES_BOOTLOADER_MESSAGE := false
@@ -103,27 +97,20 @@ TARGET_VNDK_USE_CORE_VARIANT := true
 
 # Display
 OVERRIDE_RS_DRIVER := libRSDriver_adreno.so
-TARGET_ADDITIONAL_GRALLOC_10_USAGE_BITS := 0x02000000U
+TARGET_ADDITIONAL_GRALLOC_10_USAGE_BITS := 0x02000000U | 0x2000U
 TARGET_CONTINUOUS_SPLASH_ENABLED := true
 TARGET_HAVE_NEW_GRALLOC := true
 BOARD_USES_ADRENO := true
 TARGET_USE_COMPAT_GRALLOC_PERFORM := true
 TARGET_DISABLE_POSTRENDER_CLEANUP := true
 
-# Encryption
-TARGET_LEGACY_HW_DISK_ENCRYPTION := true
-
-ifeq ($(RECOVERY_VARIANT),twrp)
-	TARGET_HW_DISK_ENCRYPTION := false
-	TARGET_SWV8_DISK_ENCRYPTION := false
-else
-	TARGET_HW_DISK_ENCRYPTION := true
-endif
+# The supplied blobs have no QSEE daemon or hardware keymaster.
+# Use software Keymaster and the platform's footer encryption support.
 
 # Filesystems
 TARGET_FS_CONFIG_GEN := $(COMMON_PATH)/config.fs
 BOARD_CACHEIMAGE_FILE_SYSTEM_TYPE   := ext4
-BOARD_SYSTEMIMAGE_PARTITION_TYPE    := ext4
+BOARD_SYSTEMIMAGE_FILE_SYSTEM_TYPE := ext4
 TARGET_USERIMAGES_USE_EXT4 := true
 TARGET_USERIMAGES_USE_F2FS := true
 BOARD_ROOT_EXTRA_FOLDERS := firmware firmware-modem persist efs
@@ -137,7 +124,6 @@ AUDIO_FEATURE_ENABLED_FM_POWER_OPT := true
 # HIDL
 DEVICE_MANIFEST_FILE += $(COMMON_PATH)/manifest.xml
 DEVICE_MATRIX_FILE := $(COMMON_PATH)/compatibility_matrix.xml
-PRODUCT_ENFORCE_VINTF_MANIFEST_OVERRIDE := true
 
 # Kernel
 BOARD_KERNEL_CMDLINE += \
@@ -146,8 +132,12 @@ BOARD_KERNEL_CMDLINE += \
 	user_debug=23 \
 	msm_rtb.filter=0x3F \
 	ehci-hcd.park=3 \
-	androidboot.bootdevice=7824900.sdhci \
-	androidboot.selinux=permissive
+	androidboot.bootdevice=7824900.sdhci
+
+# Keep the original bring-up mode confined to debug builds.
+ifneq ($(filter eng userdebug,$(TARGET_BUILD_VARIANT)),)
+BOARD_KERNEL_CMDLINE += androidboot.selinux=permissive
+endif
 
 BOARD_CUSTOM_BOOTIMG := true
 BOARD_CUSTOM_BOOTIMG_MK := hardware/samsung/mkbootimg.mk
@@ -158,23 +148,16 @@ BOARD_KERNEL_PAGESIZE := 2048
 BOARD_KERNEL_SEPARATED_DT := true
 BOARD_KERNEL_TAGS_OFFSET := 0x01E00000
 BOARD_RAMDISK_OFFSET     := 0x02000000
-LZMA_RAMDISK_TARGETS := recovery
+BOARD_MKBOOTIMG_ARGS += --ramdisk_offset $(BOARD_RAMDISK_OFFSET) --tags_offset $(BOARD_KERNEL_TAGS_OFFSET)
 # Smaller kernel config for recovery
 TARGET_KERNEL_RECOVERY_CONFIG := msm8916_sec_recovery_defconfig
 TARGET_KERNEL_CONFIG := msm8916_sec_defconfig
 TARGET_KERNEL_SELINUX_CONFIG := selinux_defconfig
-TARGET_KERNEL_SELINUX_LOG_CONFIG := selinux_log_defconfig
 TARGET_KERNEL_SOURCE := kernel/samsung/msm8916
 TARGET_KERNEL_CLANG_COMPILE := false
 
-# Kernel - Toolchain
-ifneq ($(wildcard $(BUILD_TOP)/prebuilts/gcc/$(HOST_OS)-x86/arm/arm-eabi-7.2/bin),)
-    KERNEL_TOOLCHAIN := $(BUILD_TOP)/prebuilts/gcc/$(HOST_OS)-x86/arm/arm-eabi-7.2/bin
-    KERNEL_TOOLCHAIN_PREFIX := arm-eabi-
-endif
-
-# Malloc implementation
-MALLOC_SVELTE := true
+# Android 12's host clang otherwise rejects linker flags during compilation.
+TARGET_KERNEL_ADDITIONAL_FLAGS := HOSTCFLAGS="-fuse-ld=lld -Wno-unused-command-line-argument"
 
 # memfd
 TARGET_HAS_MEMFD_BACKPORT := true
@@ -191,9 +174,6 @@ BOARD_BOOTIMAGE_PARTITION_SIZE      := 13631488
 BOARD_RECOVERYIMAGE_PARTITION_SIZE  := 15728640
 BOARD_CACHEIMAGE_PARTITION_SIZE     := 314572800
 BOARD_FLASH_BLOCK_SIZE              := 131072
-
-# APEX image
-DEXPREOPT_GENERATE_APEX_IMAGE := true
 
 # Legacy BLOB Support
 TARGET_PROCESS_SDK_VERSION_OVERRIDE += \
@@ -256,23 +236,17 @@ endif
 #endif
 
 # SELinux
-#include device/qcom/sepolicy-legacy/sepolicy.mk
-
-BOARD_VENDOR_SEPOLICY_DIRS += device/samsung/msm8916-common/sepolicy/vendor
-#PLAT_PRIVATE_POLICY += device/samsung/msm8916-common/sepolicy/private
-SELINUX_IGNORE_NEVERALLOWS := true
-#BOARD_SEPOLICY_DIRS += \
-#    $(COMMON_PATH)/sepolicy_tmp
+BOARD_VENDOR_SEPOLICY_DIRS += $(COMMON_PATH)/sepolicy/vendor
 
 # Shims
 TARGET_LD_SHIM_LIBS := \
-    /vendor/lib/libmmjpeg_interface.so|libboringssl-compat.so \
-    /vendor/lib/libsec-ril.so|libshim_secril.so \
-    /vendor/lib/libsec-ril-dsds.so|libshim_secril.so \
-    /vendor/lib/hw/camera.vendor.msm8916.so|libcamera_shim.so \
-    /vendor/lib/libizat_core.so|libshim_gps.so \
-    /vendor/lib/libqomx_jpegenc.so|libboringssl-compat.so \
-    /vendor/lib/libgeofence.so|liblocadapterbase_shim.so
+    /system/vendor/lib/libmmjpeg_interface.so|libboringssl-compat.so \
+    /system/vendor/lib/libsec-ril.so|libshim_secril.so \
+    /system/vendor/lib/libsec-ril-dsds.so|libshim_secril.so \
+    /system/vendor/lib/hw/camera.vendor.msm8916.so|libcamera_shim.so \
+    /system/vendor/lib/libizat_core.so|libshim_gps.so \
+    /system/vendor/lib/libqomx_jpegenc.so|libboringssl-compat.so \
+    /system/vendor/lib/libgeofence.so|liblocadapterbase_shim.so
 
 # Time services
 BOARD_USES_QC_TIME_SERVICES := true
@@ -287,6 +261,9 @@ BOARD_HOSTAPD_PRIVATE_LIB := lib_driver_cmd_qcwcn
 BOARD_WLAN_DEVICE := qcwcn
 BOARD_WPA_SUPPLICANT_DRIVER := NL80211
 BOARD_WPA_SUPPLICANT_PRIVATE_LIB := lib_driver_cmd_qcwcn
+TARGET_PROVIDES_WCNSS_QMI := true
+PRODUCT_VENDOR_MOVE_ENABLED := true
+TARGET_DISABLE_WCNSS_CONFIG_COPY := true
 TARGET_USES_QCOM_WCNSS_QMI := true
 WIFI_DRIVER_FW_PATH_AP := "ap"
 WIFI_DRIVER_FW_PATH_STA := "sta"
@@ -294,4 +271,3 @@ WLAN_CHIPSET := pronto
 WPA_SUPPLICANT_VERSION := VER_0_8_X
 WIFI_HIDL_FEATURE_DISABLE_AP_MAC_RANDOMIZATION := true
 WIFI_HIDL_UNIFIED_SUPPLICANT_SERVICE_RC_ENTRY := true
-

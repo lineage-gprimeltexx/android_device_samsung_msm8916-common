@@ -48,9 +48,6 @@ PRODUCT_PROPERTY_OVERRIDES += \
     ro.build.shutdown_timeout=0
 
 # Camera
-PRODUCT_DEFAULT_PROPERTY_OVERRIDES += \
-    camera2.portability.force_api=1
-
 PRODUCT_PROPERTY_OVERRIDES += \
     camera.disable_treble=true \
     camera2.portability.force_api=1 \
@@ -75,7 +72,6 @@ PRODUCT_PROPERTY_OVERRIDES += \
 PRODUCT_DEFAULT_PROPERTY_OVERRIDES += \
     ro.surface_flinger.force_hwc_copy_for_virtual_displays=true \
     ro.surface_flinger.max_virtual_display_dimension=2048 \
-    ro.surface_flinger.start_graphics_allocator_service=true \
     ro.surface_flinger.max_frame_buffer_acquired_buffers=1 \
     ro.surface_flinger.start_graphics_allocator_service=true
 
@@ -93,7 +89,6 @@ PRODUCT_PROPERTY_OVERRIDES += \
     debug.renderengine.backend=threaded \
     debug.composition.type=c2d \
     debug.egl.hw=1 \
-    debug.sf.hw=1 \
     debug.hwui.use_buffer_age=false \
     debug.sf.enable_gl_backpressure=1 \
     debug.sf.latch_unsignaled=1
@@ -119,7 +114,6 @@ PRODUCT_PROPERTY_OVERRIDES += \
     media.stagefright.enable-qcp=true \
     media.stagefright.enable-scan=true \
     media.stagefright.legacyencoder=true \
-    media.stagefright.less-secure=true \
     media.stagefright.use-awesome=true \
     media.swhevccodectype=0 \
     mm.enable.qcom_parser=3183219 \
@@ -131,32 +125,18 @@ PRODUCT_PROPERTY_OVERRIDES += \
 PRODUCT_PROPERTY_OVERRIDES += \
     ro.vndk.version=current
 
-# Memory optimization
-PRODUCT_ODM_PROPERTIES += \
-    ro.vendor.qti.am.reschedule_service=true \
-    ro.vendor.qti.sys.fw.bservice_enable=true \
-    dalvik.vm.madvise-random=true \
-    ro.lmk.low=1001 \
-    ro.lmk.medium=800 \
-    ro.lmk.critical=0 \
-    ro.lmk.critical_upgrade=false \
-    ro.lmk.upgrade_pressure=100 \
-    ro.lmk.downgrade_pressure=100 \
-    ro.lmk.kill_heaviest_task=true \
-    ro.lmk.kill_timeout_ms=15 \
+# The 3.10 kernel provides memory cgroups and vmpressure, but no PSI.
+# Let go_defaults set heap and LMKD pressure thresholds.
+PRODUCT_SYSTEM_PROPERTIES += \
+    ro.lmk.use_psi=false \
     ro.lmk.use_minfree_levels=true \
-    ro.lmk.enhance_batch_kill=true \
-    ro.lmk.vmpressure_file_min=80640 \
-    ro.config.zram.size=512 \
-    ro.config.zram.enabled=true \
-    ro.config.avoid_gfx_accel=true
+    ro.kernel.ebpf.supported=false \
+    ro.com.android.media.swcodec.ion.heapmask=33554432
 
 # Misc.
 PRODUCT_PROPERTY_OVERRIDES += \
-    debug.mdpcomp.logs=0 \
     dev.pm.dyn_samplingrate=1 \
     persist.hwc.enable_vds=1 \
-    persist.hwc.mdpcomp.enable=true \
     persist.sys.storage_preload=1 \
     ro.data.large_tcp_window_size=true \
     sys.disable_ext_animation=1
@@ -164,10 +144,6 @@ PRODUCT_PROPERTY_OVERRIDES += \
 # OEM Unlock
 PRODUCT_PROPERTY_OVERRIDES += \
     ro.oem_unlock_supported=0
-
-# Perf
-PRODUCT_PROPERTY_OVERRIDES += \
-    ro.vendor.extension_library=libqti-perfd-client.so
 
 # Radio
 PRODUCT_PROPERTY_OVERRIDES += \
@@ -186,25 +162,8 @@ PRODUCT_PROPERTY_OVERRIDES += \
     persist.rild.nitz_short_ons_1="" \
     persist.rild.nitz_short_ons_2="" \
     persist.rild.nitz_short_ons_3="" \
-    ril.subscription.types=NV,RUIM \
-    DEVICE_PROVISIONED=1 \
     vendor.rild.libpath=/vendor/lib/libsec-ril.so \
     ro.multisim.set_audio_params=true
-
-# SAMP SPCM
-PRODUCT_PROPERTY_OVERRIDES += \
-    sys.config.samp_spcm_enable=true \
-    sys.config.spcm_db_enable=true \
-    sys.config.spcm_db_launcher=true \
-    sys.config.spcm_preload_enable=true
-
-
-# SafetyNetM
-PRODUCT_PROPERTY_OVERRIDES += \
-    ro.com.google.clientidbase.am=android-samsung \
-    ro.com.google.clientidbase.gmm=android-samsung \
-    ro.com.google.clientidbase.ms=android-samsung \
-    ro.com.google.clientidbase.yt=android-samsung
 
 # Time services
 PRODUCT_PROPERTY_OVERRIDES += \
@@ -212,7 +171,6 @@ PRODUCT_PROPERTY_OVERRIDES += \
 
 # Tweaks
 PRODUCT_PROPERTY_OVERRIDES += \
-   ro.config.low_ram=true \
    ro.vendor.qti.sys.fw.bg_apps_limit=24
 
 # Video encoding
@@ -223,13 +181,6 @@ PRODUCT_PROPERTY_OVERRIDES += \
 PRODUCT_PROPERTY_OVERRIDES += \
     persist.debug.wfd.enable=1 \
     persist.sys.wfd.virtual=0
-
-# Debugging
-PRODUCT_ODM_PROPERTIES += \
-    ro.adb.secure=0 \
-    persist.service.adb.enable=1 \
-    persist.service.debuggable=1 \
-    persist.sys.usb.config=mtp,adb
 
 # System
 PRODUCT_PROPERTY_OVERRIDES += \

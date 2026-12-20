@@ -23,16 +23,12 @@ cc_library_shared {
     shared_libs: [
         "libcutils",
         "libhardware",
-        "liblog",
     ],
 
     cflags: [
         "-Wall",
         "-Wextra",
         "-Werror",
-        "-Wno-incompatible-pointer-types",
-        "-Wno-unused-parameter",
-        "-Wno-visibility",
         "-fvisibility=hidden",
     ],
 

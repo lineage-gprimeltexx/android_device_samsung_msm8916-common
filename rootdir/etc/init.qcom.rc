@@ -28,9 +28,6 @@
 import /vendor/etc/init/hw/init.target.rc
 import /vendor/etc/init/hw/init.qcom.usb.rc
 
-on init
-    setprop ro.kernel.ebpf.supported false
-
 on early-init
     write /sys/block/mmcblk0/queue/scheduler noop
     chmod 644 /proc/cmdline
@@ -147,7 +144,6 @@ on boot
 #   ReadMin, ReadInitial, ReadMax, WriteMin, WriteInitial, WriteMax,
     setprop net.tcp.buffersize.wifi    524288,2097152,4194304,262144,524288,1048576
 
-    setprop ro.telephony.call_ring.multiple false
 
     #Remove SUID bit for iproute2 ip tool
     chmod 0755 /system/bin/ip
@@ -373,11 +369,6 @@ on property:ro.config.ksm=true
     write /sys/kernel/mm/ksm/sleep_millisecs 500
     write /sys/kernel/mm/ksm/run 1
 
-#enable zram
-on property:ro.config.zram.enabled=true
-    write /proc/sys/vm/page-cluster 0
-    write /proc/sys/vm/swappiness 100
-
 on fs
     wait /dev/block/platform/soc.0/${ro.boot.bootdevice}
     symlink /dev/block/platform/soc.0/${ro.boot.bootdevice} /dev/block/bootdevice
@@ -386,37 +377,14 @@ on fs
 
     chown system radio /efs
     chmod 0771 /efs
-    rm "-rf /efs/dmverity"
-    restorecon -R /efs
+    restorecon_recursive /efs
 
 # fm_radio
-    chmod 0777 /dev/radio0
+    chmod 0660 /dev/radio0
     chown system system /dev/radio0
 
-    # Start HW service manager early
-    start hwservicemanager
-
 on late-fs
-    # Start services for bootanim
-    start hwservicemanager
-    start servicemanager
-    start surfaceflinger
-    start bootanim
-    start vendor.configstore-hal
-    start vendor.gralloc-2-0
-
-    # Wait for hwservicemanager ready since fsck might be triggered in mount_all --late
-    # In such case, init won't responce the property_set from hwservicemanager and then
-    # cause services for bootanim not running.
-    wait_for_prop hwservicemanager.ready true
-    # Mount RW partitions which need run fsck
     mount_all /vendor/etc/fstab.qcom --late
-
-    rm /cache/boot_lc_main.txt
-    rm /cache/boot_dmesg.txt
-    start boot_lc_main
-    start boot_dmesg
-    start vendor.camera-provider-2-4
 
 # msm specific files that need to be created on /data
 on post-fs-data
@@ -606,24 +574,11 @@ on post-fs-data
     chmod 0660 /sys/class/sec/sec_key/hall_irq_ctrl
     chmod 0660 /sys/devices/virtual/misc/multipdp/waketime
 
-    # link  the telephony database
-    start vendor.link_ril_db
-
 #start camera server as daemon
 service vendor.qcamerasvr /vendor/bin/mm-qcamera-daemon
     class main
     user camera
     group camera system inet input graphics
-
-service vendor.qseecomd /vendor/bin/qseecomd
-   class core
-   user root
-   group root
-
-service perfd /system/bin/perfd
-   class main
-   user root
-   disabled
 
 service vendor.thermal-engine /vendor/bin/thermal-engine
    class main
@@ -665,20 +620,6 @@ on property:persist.sys.ssr.enable_ramdumps=0
     write /sys/module/subsystem_restart/parameters/enable_ramdumps 0
 
 
-service boot_lc_main /system/bin/logcat -f /cache/boot_lc_main.txt
-    class main
-    user root
-    group root system
-    disabled
-    oneshot
-
-service boot_dmesg /system/bin/sh -c "dmesg -w > /cache/boot_dmesg.txt"
-    class main
-    user root
-    group root system
-    disabled
-    oneshot
-
 on property:sys.boot_completed=1
     write /dev/kmsg "Boot completed "
 
@@ -706,13 +647,7 @@ on property:persist.debug.trace=1
 on property:bluetooth.isEnabled=true
     write /sys/class/bluetooth/hci0/idle_timeout 7000
 
-service vendor.qcom-c_main-sh /vendor/bin/init.class_main.sh
-    class main
-    user root
-    oneshot
-
 on property:vold.decrypt=trigger_restart_framework
-    start vendor.qcom-c_main-sh
     start vendor.config_bt_addr
     start wcnss-service
 
@@ -735,18 +670,6 @@ service vendor.rmt_storage /vendor/bin/rmt_storage
     class core
     user root
     group system wakelock
-    disabled
-
-on property:wc_transport.start_hci=true
-    start start_hci_filter
-
-on property:wc_transport.start_hci=false
-    stop start_hci_filter
-
-service start_hci_filter /system/bin/wcnss_filter
-    class late_start
-    user root
-    group bluetooth diag
     disabled
 
 service vendor.config_bt_addr /vendor/bin/btnvtool -O
@@ -779,11 +702,6 @@ service vendor.netmgrd /vendor/bin/netmgrd
     user root
     group root wifi wakelock radio inet
 
-service sensors /system/bin/sensors.qcom
-    class late_start
-    user root
-    group root
-    disabled
 
 on property:ro.use_data_netmgrd=false
     # netmgr not supported on specific target
@@ -794,9 +712,15 @@ on property:ro.use_data_netmgrd=false
 on property:ro.data.large_tcp_window_size=true
     write /proc/sys/net/ipv4/tcp_adv_win_scale  2
 
+# Only link databases once the provider has initialized its app directories.
+on property:sys.boot_completed=1
+    start vendor.link_ril_db
+
 service vendor.link_ril_db /vendor/bin/init.link_ril_db.sh
-    class main
-    user root
+    class late_start
+    disabled
+    user radio
+    group radio
     oneshot
 
 service vendor.wlandutservice /vendor/bin/wlandutservice
@@ -829,11 +753,6 @@ service vendor.qcom-post-boot /vendor/bin/init.qcom.post_boot.sh
     disabled
     oneshot
     
-service ipacm /system/bin/ipacm
-    class main
-    user net_admin
-    group net_admin inet
-    writepid /dev/cpuset/system-background/tasks
 
 on property:sys.boot_completed=1
     start vendor.qcom-post-boot
@@ -847,39 +766,13 @@ on property:sys.boot_completed=1
     write /sys/class/touch_screen/enabled true
     write /sys/class/touch_screen/control auto
 
-# RIL for multi rild
-service vendor.ril-daemon2 /vendor/bin/hw/rild -l /vendor/lib/libsec-ril-dsds.so -c 2
-    class main
-    user radio
-    disabled
-    group radio cache inet misc audio log readproc wakelock
-    capabilities BLOCK_SUSPEND NET_ADMIN NET_RAW
-
-service vendor.usb_uicc_enable /vendor/bin/init.qcom.uicc.sh
-    class late_start
-    user root
-    disabled
-    oneshot
-
-service usb_uicc_daemon /system/bin/usb_uicc_client
-    class main
-    user system
-    group system log net_raw
-    oneshot
-
-on property:sys.usb_uicc.enabled=1
-    start vendor.usb_uicc_enable
-
-on property:sys.usb_uicc.enabled=0
-    start vendor.usb_uicc_enable
-
 service vendor.ssr_diag /vendor/bin/ssr_diag
     class late_start
     user system
     group system
     disabled
 
-service wcnss-service /system/bin/wcnss_service
+service wcnss-service /vendor/bin/wcnss_service
     class main
     user system
     group system wifi radio

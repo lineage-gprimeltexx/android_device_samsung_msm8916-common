@@ -15,124 +15,116 @@
  * limitations under the License.
  */
 
-#define LOG_TAG "sensors_hal_wrapper"
-//#define LOG_NDEBUG 0
-
 #include <errno.h>
-#include <log/log.h>
+#include <stdatomic.h>
 #include <stdlib.h>
-#include <string.h>
 
 #include <hardware/hardware.h>
 #include <hardware/sensors.h>
 
-static struct sensors_module_t *gVendorModule = 0;
-static struct sensors_poll_device_1 *samsung_hw_dev = NULL;
+struct wrapped_device {
+    sensors_poll_device_1_t hal;
+    sensors_poll_device_1_t *vendor;
+};
 
-#define WRAP_HAL(name, rettype, prototype, parameters) \
-	static rettype wrapper_ ## name  prototype { \
-		return samsung_hw_dev->name parameters; \
-	}
+// Samsung's HAL is single-instance. A rejected second open must leave it intact.
+static atomic_flag in_use = ATOMIC_FLAG_INIT;
 
-static int check_vendor_module() {
-	int ret = 0;
-
-	if (gVendorModule)
-		return 0;
-
-	ret = hw_get_module_by_class("sensors", "vendor", (const hw_module_t **)&gVendorModule);
-	if (ret)
-		ALOGE("failed to open vendor sensors module");
-	return ret;
+static int sensors_list_get(struct sensors_module_t *module, const struct sensor_t **list) {
+    (void)module;
+    const hw_module_t *raw = NULL;
+    if (hw_get_module_by_class(SENSORS_HARDWARE_MODULE_ID, "vendor", &raw) != 0)
+        return 0;
+    struct sensors_module_t *vendor = (struct sensors_module_t *)raw;
+    return vendor->get_sensors_list(vendor, list);
 }
 
-int sensors_list_get(struct sensors_module_t* module, struct sensor_t const** plist) {
-	if (check_vendor_module())
-		return 0;
-	return gVendorModule->get_sensors_list(module, plist);
+static int wrapper_close(hw_device_t *dev) {
+    if (!dev)
+        return -EINVAL;
+    struct wrapped_device *wrapper = (struct wrapped_device *)dev;
+    hw_device_t *original = &wrapper->vendor->common;
+    int result = original->close(original);
+    free(wrapper);
+    atomic_flag_clear(&in_use);
+    return result;
 }
 
-static int wrapper_sensors_module_close(struct hw_device_t* device) {
-	int ret;
-
-	if (!device) {
-		ret = -EINVAL;
-	}
-
-	ret = samsung_hw_dev->common.close(device);
-	free(samsung_hw_dev);
-
-	return ret;
+static int wrapper_activate(struct sensors_poll_device_t *dev, int handle, int enabled) {
+    sensors_poll_device_1_t *vendor = ((struct wrapped_device *)dev)->vendor;
+    return vendor->activate(&vendor->v0, handle, enabled);
 }
 
-WRAP_HAL(setDelay, int, (struct sensors_poll_device_t *dev, int handle, int64_t ns), (samsung_hw_dev, handle, ns))
-WRAP_HAL(activate, int, (struct sensors_poll_device_t *dev, int handle, int enabled), (samsung_hw_dev, handle, enabled))
-WRAP_HAL(poll, int, (struct sensors_poll_device_t *dev, sensors_event_t* data, int count), (samsung_hw_dev, data, count))
-WRAP_HAL(flush, int, (struct sensors_poll_device_1_t *dev, int handle), (samsung_hw_dev, handle))
-WRAP_HAL(batch, int, (struct sensors_poll_device_1 *dev, int handle, int flags, int64_t ns, int64_t timeout), (samsung_hw_dev, handle, flags, ns, timeout))
+static int wrapper_delay(struct sensors_poll_device_t *dev, int handle, int64_t ns) {
+    sensors_poll_device_1_t *vendor = ((struct wrapped_device *)dev)->vendor;
+    return vendor->setDelay(&vendor->v0, handle, ns);
+}
 
-static int sensors_module_open(const struct hw_module_t* module, const char* id, struct hw_device_t** device) {
-	int ret=0;
-	struct sensors_poll_device_1 *dev = NULL;
+static int wrapper_poll(struct sensors_poll_device_t *dev, sensors_event_t *data, int count) {
+    sensors_poll_device_1_t *vendor = ((struct wrapped_device *)dev)->vendor;
+    return vendor->poll(&vendor->v0, data, count);
+}
 
-	ALOGI("Initializing wrapper for Samsung Sensor-HAL");
-	if (samsung_hw_dev) {
-		ALOGE("Sensor HAL already opened!");
-		ret = -ENODEV;
-		goto fail;
-	}
-	
-	ret = check_vendor_module();
+static int wrapper_batch(sensors_poll_device_1_t *dev, int handle, int flags,
+                         int64_t ns, int64_t timeout) {
+    sensors_poll_device_1_t *vendor = ((struct wrapped_device *)dev)->vendor;
+    if (vendor->common.version >= SENSORS_DEVICE_API_VERSION_1_0 && vendor->batch)
+        return vendor->batch(vendor, handle, flags, ns, timeout);
+    if (timeout || flags)
+        return -EINVAL;
+    return wrapper_delay(&dev->v0, handle, ns);
+}
 
-	if (ret) {
-		ALOGE("%s couldn't open sensors module in %s. (%s)", __func__,
-				 SENSORS_HARDWARE_MODULE_ID, strerror(-ret));
-		goto fail;
-	}
+static int wrapper_flush(sensors_poll_device_1_t *dev, int handle) {
+    sensors_poll_device_1_t *vendor = ((struct wrapped_device *)dev)->vendor;
+    if (vendor->common.version < SENSORS_DEVICE_API_VERSION_1_0 || !vendor->flush)
+        return -EINVAL;
+    return vendor->flush(vendor, handle);
+}
 
-	ret = gVendorModule->common.methods->open((const hw_module_t*)gVendorModule, id, (hw_device_t**)&samsung_hw_dev);
-	
-	if (ret) {
-		ALOGE("%s couldn't open sensors module in %s. (%s)", __func__,
-				 SENSORS_HARDWARE_MODULE_ID, strerror(-ret));
-		goto fail;
-	}
+static int sensors_module_open(const hw_module_t *module, const char *id, hw_device_t **device) {
+    if (!device)
+        return -EINVAL;
+    *device = NULL;
+    if (atomic_flag_test_and_set(&in_use))
+        return -EBUSY;
 
-	*device = malloc(sizeof(struct sensors_poll_device_1));
+    const hw_module_t *raw = NULL;
+    struct wrapped_device *wrapper = NULL;
+    int ret = hw_get_module_by_class(SENSORS_HARDWARE_MODULE_ID, "vendor", &raw);
+    if (ret)
+        goto fail;
+    wrapper = calloc(1, sizeof(*wrapper));
+    if (!wrapper) {
+        ret = -ENOMEM;
+        goto fail;
+    }
+    hw_device_t *original = NULL;
+    ret = raw->methods->open(raw, id, &original);
+    if (ret || !original) {
+        if (!ret)
+            ret = -ENODEV;
+        goto fail;
+    }
 
-	if (!*device) {
-		ALOGE("Can't allocate memory for device, aborting...");
-		ret = -ENOMEM;
-		goto fail;
-	}
+    wrapper->vendor = (sensors_poll_device_1_t *)original;
+    sensors_poll_device_1_t *hal = &wrapper->hal;
+    hal->common.tag = HARDWARE_DEVICE_TAG;
+    hal->common.version = SENSORS_DEVICE_API_VERSION_1_3;
+    hal->common.module = (hw_module_t *)module;
+    hal->common.close = wrapper_close;
+    hal->activate = wrapper_activate;
+    hal->setDelay = wrapper_delay;
+    hal->poll = wrapper_poll;
+    hal->batch = wrapper_batch;
+    hal->flush = wrapper_flush;
+    *device = &hal->common;
+    return 0;
 
-	memset(*device, 0, sizeof(struct sensors_poll_device_1));
-	dev = (struct sensors_poll_device_1*)*device;
-
-	dev->common.tag = HARDWARE_DEVICE_TAG;
-	dev->common.version = SENSORS_DEVICE_API_VERSION_1_3;
-	dev->common.module = (struct hw_module_t*)module;
-
-	dev->common.close = wrapper_sensors_module_close;
-	dev->activate = wrapper_activate;
-	dev->setDelay = wrapper_setDelay;
-	dev->poll = wrapper_poll;
-	dev->batch = wrapper_batch;
-	dev->flush = wrapper_flush;
-
-	return ret;
-	
-	fail:
-	if (samsung_hw_dev) {
-		free(samsung_hw_dev);
-		samsung_hw_dev = NULL;
-	}
-	if (dev) {
-		free(dev);
-		dev = NULL;
-	}
-	*device = NULL;
-	return ret;
+fail:
+    free(wrapper);
+    atomic_flag_clear(&in_use);
+    return ret;
 }
 
 struct hw_module_methods_t sensors_module_methods = {
